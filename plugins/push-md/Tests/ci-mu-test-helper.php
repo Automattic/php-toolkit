@@ -30,6 +30,11 @@ add_filter( 'push_md_seed_tick_reschedule_seconds', static function () {
 	return 0;
 } );
 
+// WP-CLI 3 skips `cron event run --due-now` while the cron lock is held. Web
+// cron takes that lock during setup, before any server runs that could release it.
+defined( 'DISABLE_WP_CRON' ) || define( 'DISABLE_WP_CRON', true );
+add_filter( 'pre_transient_doing_cron', '__return_zero' );
+
 add_filter(
 	'push_md_review_states',
 	static function ( $states ) {
