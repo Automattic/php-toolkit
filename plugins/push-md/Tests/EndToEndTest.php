@@ -816,6 +816,13 @@ class PMD_End_To_End_Test extends TestCase {
 		$this->assertStringContainsString( $trashed_text, $history );
 		$this->assertStringContainsString( $preview_text, $history );
 
+		$this->configure_git( $editor_dir );
+		$this->edit_file( $editor_dir . '/wp_template/blog-home.html', 'Template from WordPress', 'Template from Editor' );
+		$this->run_cmd( array( 'git', '-C', $editor_dir, 'commit', '-am', 'Edit a template' ) );
+		$push = $this->run_cmd( array( 'git', '-C', $editor_dir, 'push', 'origin', 'HEAD:trunk' ), true );
+		$this->assertNotSame( 0, $push['code'] );
+		$this->assertStringContainsString( 'permission to edit', $push['output'] );
+
 		$this->delete_preview_branch( $admin_dir, $branch );
 	}
 
