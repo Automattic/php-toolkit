@@ -4,7 +4,7 @@ Tags: git, markdown, content, workflow
 Requires at least: 6.9
 Tested up to: 7.0
 Requires PHP: 7.2
-Stable tag: 0.6.11
+Stable tag: 0.6.12
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -102,11 +102,11 @@ Use `trunk`. Push MD rejects pushes to other branches and rejects attempts to de
 
 = Who can clone or pull? =
 
-Users must be authenticated and allowed to read the exported repository. Users with broad editorial access can clone the full export; otherwise every exported WordPress object must be readable to that user. This avoids exposing private, draft, pending, or future content through Git history.
+Users must be authenticated and able to edit other users' posts and pages and read private ones, as Editors and Administrators can. Every exported WordPress object must also be readable to that user. A clone contains the full history and all preview branches, so Subscribers, Contributors, and Authors cannot use the Git endpoint.
 
 = Who can push changes? =
 
-Push MD checks permissions for each changed object. Updating, trashing, creating, publishing, scheduling, or making content private requires the matching WordPress capability.
+Pushing requires the same access as cloning. Push MD then checks permissions for each changed object. Updating, trashing, creating, publishing, scheduling, or making content private requires the matching WordPress capability.
 
 = What happens when someone edits in WP-Admin? =
 
@@ -149,6 +149,10 @@ Uninstalling Push MD removes its Git object-store database tables, seed progress
 The removed tables contain Push MD's derived Git repository history. Reinstalling Push MD can seed a new repository from the current WordPress content, but it cannot restore the previous Push MD Git history unless you kept a clone or database backup.
 
 == Changelog ==
+
+= 0.6.12 =
+
+Security release. Git access, both reading and pushing, now requires permission to edit other users' posts and pages and to read private ones. Subscribers, Contributors, and Authors can no longer clone, pull, or push.
 
 = 0.6.11 =
 

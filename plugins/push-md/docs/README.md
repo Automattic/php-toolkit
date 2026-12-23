@@ -88,9 +88,10 @@ authentication layer that authenticates the request as a WordPress user before
 Push MD permission checks run.
 
 Clone and pull expose a complete repository view to the authenticated user, so
-the plugin requires that user to be able to read the full exported repository.
-Users with broad editorial access can read the full export. Otherwise, every
-exported WordPress object must be readable to that user.
+including its history and all preview branches. Any Git access, pushing included,
+therefore requires permission to edit other users' posts and pages and to read
+private ones, as Editors and Administrators have. Every exported WordPress
+object must also be readable to that user.
 
 Pushes are checked object by object:
 
