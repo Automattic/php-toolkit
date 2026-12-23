@@ -110,19 +110,19 @@ add_action(
 	}
 );
 
-// Low-privilege E2E users ("pmd-reader-*") may read every exported item, as
-// on a site whose content is all public. Push MD only lets users who can read
-// all of it use the Git endpoint, and the shared CI site also holds drafts and
-// templates. Reading is all this grants; editing still follows the role.
+// E2E role users ("pmd-reader-*") may read every currently exported item, as on
+// a site whose content is all public. The shared CI site also holds drafts and
+// templates, which would otherwise deny access before the role is considered.
+// They also lack unfiltered_html, as Editors do on multisite.
 add_filter(
 	'map_meta_cap',
 	static function ( $caps, $cap, $user_id ) {
-		if ( 'read_post' !== $cap ) {
+		if ( 'read_post' !== $cap && 'unfiltered_html' !== $cap ) {
 			return $caps;
 		}
 		$user = get_userdata( $user_id );
 		if ( $user && 0 === strpos( $user->user_login, 'pmd-reader-' ) ) {
-			return array( 'read' );
+			return array( 'read_post' === $cap ? 'read' : 'do_not_allow' );
 		}
 
 		return $caps;

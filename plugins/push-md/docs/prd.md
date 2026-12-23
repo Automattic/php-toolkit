@@ -83,9 +83,10 @@ partial writes, lossy conversion, ambiguous identity, or silent normalization.
 - Git over HTTPS is expected to use HTTP Basic Auth with WordPress application
   passwords, or another REST authentication layer that authenticates the request
   as a WordPress user.
-- Clone and pull expose a whole repository snapshot, so the user must be allowed
-  to read the exported repository. Users with broad editorial access can read the
-  full export; otherwise every exported object must be readable to that user.
+- Clone and pull expose the whole repository, its history, and all preview
+  branches. Git access, pushing included, requires permission to edit other users'
+  posts and pages and to read private ones. Every exported object must also be
+  readable to that user.
 - Push checks permissions for each changed object.
 - Creating content requires the relevant create capability for the post type.
 - Updating or trashing content requires permission to edit or delete that object.

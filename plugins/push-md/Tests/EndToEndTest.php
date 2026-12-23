@@ -765,7 +765,68 @@ class PMD_End_To_End_Test extends TestCase {
 	 * HackerOne #4164135: a receive-pack request whose first command omits
 	 * the old OID must not smuggle a ref update past the permission checks.
 	 */
-	public function testSubscriberCannotSmuggleRefUpdateThroughMalformedReceivePackCommand() {
+	public function testGitAccessRequiresPermissionToReadFullHistory() {
+		$suffix        = uniqid( 'history-' );
+		$branch        = 'preview/' . $suffix;
+		$password_text = 'Password protected ' . $suffix;
+		$trashed_text  = 'Trashed private ' . $suffix;
+		$preview_text  = 'Unpublished preview ' . $suffix;
+		$this->create_post_via_rest(
+			array(
+				'slug'     => $suffix,
+				'title'    => 'Protected ' . $suffix,
+				'status'   => 'publish',
+				'password' => 'secret',
+				'content'  => '<!-- wp:paragraph --><p>' . $password_text . '</p><!-- /wp:paragraph -->',
+			)
+		);
+		$private_id = $this->create_page_via_rest(
+			array(
+				'slug'    => $suffix . '-private',
+				'title'   => 'Private ' . $suffix,
+				'status'  => 'private',
+				'content' => '<!-- wp:paragraph --><p>' . $trashed_text . '</p><!-- /wp:paragraph -->',
+			)
+		);
+		$admin_dir  = $this->clone_repo( 'history-admin' );
+		$this->configure_git( $admin_dir );
+		$this->run_cmd( array( 'git', '-C', $admin_dir, 'checkout', '-b', $branch ) );
+		$this->edit_file( $admin_dir . '/post/' . $suffix . '.md', $password_text, $preview_text );
+		$this->run_cmd( array( 'git', '-C', $admin_dir, 'commit', '-am', 'Preview' ) );
+		$this->run_cmd( array( 'git', '-C', $admin_dir, 'push', 'origin', 'HEAD:refs/heads/' . $branch ) );
+		$this->delete_page_via_rest( $private_id );
+
+		$git_url = $this->base_url . '/wp-json/git/v1/md.git';
+		foreach ( array( 'subscriber', 'contributor', 'author' ) as $role ) {
+			$user = $this->create_user_with_application_password( $role, $suffix );
+			foreach ( array( '/info/refs?service=git-upload-pack', '/info/refs?service=git-receive-pack' ) as $path ) {
+				$response = $this->curl_get_with_headers( $git_url . $path, $user['header'] );
+				$this->assertSame( 403, $response['status'], "$role must not read $path." );
+			}
+			foreach ( array( '/git-upload-pack', '/git-receive-pack' ) as $path ) {
+				$response = $this->curl_post_json_with_auth( $git_url . $path, array(), $user['header'] );
+				$this->assertSame( 403, $response['status'], "$role must not post to $path." );
+			}
+		}
+
+		$editor     = $this->create_user_with_application_password( 'editor', $suffix );
+		$editor_dir = $this->clone_repo( 'history-editor', $editor['username'], $editor['password'] );
+		$history    = $this->run_cmd( array( 'git', '-C', $editor_dir, 'log', '--all', '-p' ) )['output'];
+		$this->assertStringContainsString( $password_text, $history );
+		$this->assertStringContainsString( $trashed_text, $history );
+		$this->assertStringContainsString( $preview_text, $history );
+
+		$this->configure_git( $editor_dir );
+		$this->edit_file( $editor_dir . '/wp_template/blog-home.html', 'Template from WordPress', 'Template from Editor' );
+		$this->run_cmd( array( 'git', '-C', $editor_dir, 'commit', '-am', 'Edit a template' ) );
+		$push = $this->run_cmd( array( 'git', '-C', $editor_dir, 'push', 'origin', 'HEAD:trunk' ), true );
+		$this->assertNotSame( 0, $push['code'] );
+		$this->assertStringContainsString( 'permission to edit', $push['output'] );
+
+		$this->delete_preview_branch( $admin_dir, $branch );
+	}
+
+	public function testMalformedReceivePackCommandCannotSmuggleRefUpdate() {
 		$suffix    = uniqid( 'smuggle-' );
 		$slug      = $suffix;
 		$branch    = 'forged-' . $suffix;
@@ -779,8 +840,9 @@ class PMD_End_To_End_Test extends TestCase {
 				'content' => '<!-- wp:paragraph --><p>' . $live_text . '</p><!-- /wp:paragraph -->',
 			)
 		);
-		$user      = $this->create_user_with_application_password( 'subscriber', $suffix );
-		$clone_dir = $this->clone_repo( 'smuggle', $user['username'], $user['password'] );
+		$editor    = $this->create_user_with_application_password( 'editor', $suffix );
+		$reader    = $this->create_user_with_application_password( 'subscriber', $suffix );
+		$clone_dir = $this->clone_repo( 'smuggle', $editor['username'], $editor['password'] );
 		$this->configure_git( $clone_dir );
 		file_put_contents( $clone_dir . '/post/' . $slug . '.md', "\n" . $marker . "\n", FILE_APPEND );
 		$this->run_cmd( array( 'git', '-C', $clone_dir, 'commit', '-am', 'Forged preview' ) );
@@ -788,23 +850,18 @@ class PMD_End_To_End_Test extends TestCase {
 		$new_oid = trim( $this->run_cmd( array( 'git', '-C', $clone_dir, 'rev-parse', 'HEAD' ) )['output'] );
 		$pack    = $this->build_pack( $clone_dir, $old_oid, $new_oid );
 
-		$control = $this->post_receive_pack(
-			array( "0000000000000000000000000000000000000000 $new_oid refs/heads/control-$branch\0report-status side-band-64k\n" ),
-			$pack,
-			$user['header']
+		$well_formed = array( "0000000000000000000000000000000000000000 $new_oid refs/heads/$branch\0report-status side-band-64k\n" );
+		$malformed   = array(
+			"$new_oid refs/heads/$branch\0report-status side-band-64k\n",
+			"$old_oid $old_oid refs/heads/trunk\n",
 		);
-		$smuggle = $this->post_receive_pack(
-			array(
-				"$new_oid refs/heads/$branch\0report-status side-band-64k\n",
-				"$old_oid $old_oid refs/heads/trunk\n",
-			),
-			$pack,
-			$user['header']
-		);
+
+		$denied  = $this->post_receive_pack( $well_formed, $pack, $reader['header'] );
+		$smuggle = $this->post_receive_pack( $malformed, $pack, $editor['header'] );
 		$refs    = $this->run_cmd( array( 'git', 'ls-remote', $this->remote_url() ) )['output'];
 		$preview = $this->curl_get_with_headers( $this->base_url . '/' . rawurlencode( $slug ) . '/?branch=' . rawurlencode( $branch ), true );
 
-		$this->assertStringContainsString( 'permission to edit', $control['body'] );
+		$this->assertSame( 403, $denied['status'] );
 		$this->assertStringNotContainsString( 'ok refs/heads/' . $branch, $smuggle['body'] );
 		$this->assertStringNotContainsString( 'refs/heads/' . $branch, $refs );
 		$this->assertStringContainsString( $old_oid . "\trefs/heads/trunk", $refs );
@@ -816,10 +873,10 @@ class PMD_End_To_End_Test extends TestCase {
 		$suffix    = uniqid( 'kses-' );
 		$slug      = $suffix;
 		$branch    = 'preview/' . $suffix;
-		$live_text = 'Author content ' . $suffix;
-		$safe_text = 'Author preview ' . $suffix;
+		$live_text = 'Editor content ' . $suffix;
+		$safe_text = 'Editor preview ' . $suffix;
 		$marker    = '<script>window.name = "pmd-xss-' . $suffix . '";</script>';
-		$user      = $this->create_user_with_application_password( 'author', $suffix );
+		$user      = $this->create_user_with_application_password( 'editor', $suffix );
 		$post_id   = $this->create_post_via_rest(
 			array(
 				'slug'    => $slug,
@@ -833,7 +890,7 @@ class PMD_End_To_End_Test extends TestCase {
 		$this->configure_git( $clone_dir );
 		$this->run_cmd( array( 'git', '-C', $clone_dir, 'checkout', '-b', $branch ) );
 		$this->edit_file( $clone_dir . '/post/' . $slug . '.md', $live_text, $safe_text . "\n\n" . $marker );
-		$this->run_cmd( array( 'git', '-C', $clone_dir, 'commit', '-am', 'Author preview with script' ) );
+		$this->run_cmd( array( 'git', '-C', $clone_dir, 'commit', '-am', 'Editor preview with script' ) );
 		$this->run_cmd( array( 'git', '-C', $clone_dir, 'push', 'origin', 'HEAD:refs/heads/' . $branch ) );
 
 		$preview = $this->curl_get_with_headers( $this->base_url . '/' . rawurlencode( $slug ) . '/?branch=' . rawurlencode( $branch ), true );
@@ -847,7 +904,7 @@ class PMD_End_To_End_Test extends TestCase {
 		$this->assertStringNotContainsString( '<script', $this->fetch_content( $post_id, 'posts' ) );
 	}
 
-	public function testOnlyOwnerOrEditorCanUpdateOrDeletePreviewBranch() {
+	public function testAuthorAndSubscriberCannotUpdateOrDeletePreviewBranch() {
 		$suffix    = uniqid( 'owner-' );
 		$branch    = 'preview/' . $suffix;
 		$author    = $this->create_user_with_application_password( 'author', $suffix );
@@ -869,19 +926,15 @@ class PMD_End_To_End_Test extends TestCase {
 		$this->run_cmd( array( 'git', '-C', $admin_dir, 'push', 'origin', 'HEAD:refs/heads/' . $branch ) );
 		$admin_tip = trim( $this->run_cmd( array( 'git', '-C', $admin_dir, 'rev-parse', 'HEAD' ) )['output'] );
 
-		$author_dir = $this->clone_repo( 'owner-author', $author['username'], $author['password'] );
-		$this->configure_git( $author_dir );
-		$this->edit_file( $author_dir . '/post/' . $suffix . '.md', 'Owner live', 'Author replacement' );
-		$this->run_cmd( array( 'git', '-C', $author_dir, 'commit', '-am', 'Author replacement' ) );
-		$replace = $this->run_cmd( array( 'git', '-C', $author_dir, 'push', '--force-with-lease=' . $branch . ':' . $admin_tip, 'origin', 'HEAD:refs/heads/' . $branch ), true );
-
-		$reader_dir = $this->clone_repo( 'owner-reader', $reader['username'], $reader['password'] );
-		$delete     = $this->run_cmd( array( 'git', '-C', $reader_dir, 'push', 'origin', ':refs/heads/' . $branch ), true );
+		$this->edit_file( $admin_dir . '/post/' . $suffix . '.md', 'Admin preview', 'Author replacement' );
+		$this->run_cmd( array( 'git', '-C', $admin_dir, 'commit', '-am', 'Author replacement' ) );
+		$replace = $this->run_cmd( array( 'git', '-C', $admin_dir, 'push', $this->remote_url( $author['username'], $author['password'] ), 'HEAD:refs/heads/' . $branch ), true );
+		$delete  = $this->run_cmd( array( 'git', '-C', $admin_dir, 'push', $this->remote_url( $reader['username'], $reader['password'] ), ':refs/heads/' . $branch ), true );
 
 		$this->assertNotSame( 0, $replace['code'] );
-		$this->assertStringContainsString( 'only the Pull Request owner or an editor', $replace['output'] );
+		$this->assertStringContainsString( '403', $replace['output'] );
 		$this->assertNotSame( 0, $delete['code'] );
-		$this->assertStringContainsString( 'only the Pull Request owner or an editor', $delete['output'] );
+		$this->assertStringContainsString( '403', $delete['output'] );
 		$this->assertStringContainsString( $admin_tip . "\trefs/heads/" . $branch, $this->run_cmd( array( 'git', 'ls-remote', $this->remote_url() ) )['output'] );
 		$this->assertStringContainsString( 'Owner live', $this->fetch_content( $post_id, 'posts' ) );
 

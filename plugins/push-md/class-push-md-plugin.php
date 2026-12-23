@@ -196,12 +196,32 @@ class Push_MD_Plugin {
 			);
 		}
 
-		if ( ! self::current_user_can_read_exported_content() ) {
+		if ( ! self::current_user_can_read_repository_history() || ! self::current_user_can_read_exported_content() ) {
 			return new WP_Error(
 				'push_md_forbidden',
 				'You do not have permission to read all Push MD content.',
 				array( 'status' => 403 )
 			);
+		}
+
+		return true;
+	}
+
+	/**
+	 * Git serves every ref and every past version of the content, which includes
+	 * password-protected posts, private posts that were trashed since, and preview
+	 * branches. A per-post check cannot cover those, so require broad editorial access.
+	 */
+	private static function current_user_can_read_repository_history() {
+		foreach ( self::$supported_post_types as $post_type ) {
+			$post_type_object = get_post_type_object( $post_type );
+			if (
+				! $post_type_object ||
+				! current_user_can( $post_type_object->cap->edit_others_posts ) ||
+				! current_user_can( $post_type_object->cap->read_private_posts )
+			) {
+				return false;
+			}
 		}
 
 		return true;
